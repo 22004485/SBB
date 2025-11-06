@@ -1,0 +1,100 @@
+# ==========================================================
+# 💻 CRYPTO PORTFOLIO PERFORMANCE SIMULATOR (WEB VERSION)
+# Author: Aiman
+# Platform: Streamlit Cloud (free)
+# ==========================================================
+
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import plotly.graph_objects as go
+from datetime import timedelta
+
+# --- Page Config ---
+st.set_page_config(page_title="Crypto Portfolio Simulator", layout="centered")
+st.title("💹 Crypto Portfolio Performance Simulator")
+
+# --- Configuration ---
+TICKERS = {
+    "BTC": "BTC-USD",
+    "ETH": "ETH-USD",
+    "XRP": "XRP-USD",
+    "SOL": "SOL-USD",
+    "WLD": "WLD-USD",
+}
+
+# --- Cache the data so it doesn’t re-download ---
+@st.cache_data
+def load_crypto_data():
+    """Fetch latest 1-year crypto data"""
+    df = yf.download(list(TICKERS.values()), period="1y", interval="1d")["Close"]
+    df = df.dropna().reset_index()
+    df.rename(columns={v: k for k, v in TICKERS.items()}, inplace=True)
+    return df
+
+data = load_crypto_data()
+
+# --- User Inputs ---
+st.sidebar.header("🧮 Portfolio Settings")
+
+investment = st.sidebar.number_input("💰 Investment Amount (USD)", min_value=100, max_value=10000, value=1000, step=100)
+period = st.sidebar.selectbox("📅 Time Period", ["1Y", "6M", "3M"])
+
+selected_coins = st.sidebar.multiselect(
+    "🪙 Choose Cryptocurrencies",
+    options=list(TICKERS.keys()),
+    default=["BTC", "ETH", "XRP", "SOL", "WLD"]
+)
+
+weights = {}
+for coin in selected_coins:
+    weights[coin] = st.sidebar.slider(f"{coin} Weight", 0.0, 1.0, 0.2, 0.05)
+
+# Normalize weights
+total_weight = sum(weights.values()) or 1
+weights = {k: v / total_weight for k, v in weights.items()}
+
+# --- Filter Data by Period ---
+days_lookup = {"1Y": 365, "6M": 180, "3M": 90}
+cutoff = pd.Timestamp.today() - timedelta(days=days_lookup[period])
+df = data[data["Date"] >= cutoff].copy().dropna()
+
+# --- Portfolio Calculation ---
+for c in weights:
+    df[c] = df[c] / df[c].iloc[0]  # normalize
+
+df["Portfolio"] = sum(df[c] * weights[c] for c in weights)
+df["PortfolioValue"] = df["Portfolio"] * investment
+
+final_value = df["PortfolioValue"].iloc[-1]
+growth = (final_value / investment - 1) * 100
+
+# --- Display Results ---
+st.metric(
+    label=f"Portfolio Value after {period}",
+    value=f"${final_value:,.2f}",
+    delta=f"{growth:.2f}%",
+)
+
+# --- Plot ---
+fig = go.Figure()
+for c in weights:
+    fig.add_trace(go.Scatter(
+        x=df["Date"], y=df[c] * investment,
+        mode="lines", name=c, opacity=0.6
+    ))
+fig.add_trace(go.Scatter(
+    x=df["Date"], y=df["PortfolioValue"],
+    mode="lines", name="Portfolio", line=dict(color="black", width=3)
+))
+fig.update_layout(
+    title=f"Portfolio Performance ({period})",
+    xaxis_title="Date",
+    yaxis_title="Portfolio Value (USD)",
+    template="plotly_white",
+    legend_title="Assets",
+    height=500
+)
+st.plotly_chart(fig, use_container_width=True)
+
+st.caption("Built by Aiman 🚀 | Data: Yahoo Finance")
